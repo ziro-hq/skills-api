@@ -47,6 +47,8 @@ const skills: PaidSkill<any>[] = [
 ];
 
 const app = express();
+// Behind Render's proxy: trust X-Forwarded-* so URLs (x402 resource, skills.json links) use https.
+app.set("trust proxy", true);
 app.use(express.json({ limit: "256kb" }));
 
 app.get("/health", (_req, res) => {
