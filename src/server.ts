@@ -1,11 +1,10 @@
 import express, { type Request, type Response } from "express";
-import Anthropic from "@anthropic-ai/sdk";
 import { paymentMiddlewareFromConfig } from "@x402/express";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { ExactStellarScheme } from "@x402/stellar/exact/server";
 import { config } from "./config.js";
 import { GitHubError, NotAnIssueError, parseIssueUrl, parseRepoUrl } from "./github.js";
-import { SkillModelError } from "./claude.js";
+import { ModelRequestError, ModelUnavailableError, MODELS, SkillModelError } from "./llm.js";
 import { runRepoBrief } from "./skills/repoBrief.js";
 import { runIssueTriage } from "./skills/issueTriage.js";
 import { parseSkillScanInput, runSkillScan, SkillFetchError } from "./skills/skillScan.js";
@@ -97,12 +96,11 @@ function sendError(res: Response, err: unknown) {
     res.status(err.status).json({ error: err.message });
   } else if (err instanceof SkillModelError) {
     res.status(502).json({ error: err.message });
-  } else if (err instanceof Anthropic.APIError) {
-    console.error("Claude API error", err.status, err.message);
-    res.status(502).json({ error: "Model request failed" });
-  } else if (err instanceof Anthropic.AnthropicError) {
-    // e.g. no credentials configured
-    console.error("Claude client error:", err.message);
+  } else if (err instanceof ModelRequestError) {
+    console.error("Model request error", err.status, err.message);
+    res.status(502).json({ error: err.status === 429 ? "Model rate-limited, try again shortly" : "Model request failed" });
+  } else if (err instanceof ModelUnavailableError) {
+    console.error(err.message);
     res.status(503).json({ error: "Model unavailable" });
   } else {
     console.error(err);
@@ -122,5 +120,5 @@ for (const skill of skills) {
 
 app.listen(config.port, () => {
   console.log(`skills-api listening on http://localhost:${config.port}`);
-  console.log(`facilitator ${config.facilitatorUrl}; call log ${callLogEnabled ? "on" : "off (no DATABASE_URL)"}`);
+  console.log(`facilitator ${config.facilitatorUrl}; call log ${callLogEnabled ? "on" : "off (no DATABASE_URL)"}; model ${MODELS[0]}`);
 });

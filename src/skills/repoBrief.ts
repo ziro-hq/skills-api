@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { anthropic, SMALL_MODEL, SkillModelError } from "../claude.js";
+import { generateJson } from "../llm.js";
 import { fetchRepoSnapshot, type RepoRef, type RepoSnapshot } from "../github.js";
 
 export const RepoBriefSchema = z.object({
@@ -57,26 +56,17 @@ function renderSnapshot(s: RepoSnapshot): string {
 export async function runRepoBrief(ref: RepoRef) {
   const snapshot = await fetchRepoSnapshot(ref);
 
-  const response = await anthropic.messages.parse({
-    model: SMALL_MODEL,
-    max_tokens: 4000,
-    output_config: { effort: "low", format: zodOutputFormat(RepoBriefSchema) },
+  const { data, model, usage } = await generateJson({
+    schema: RepoBriefSchema,
     system: SYSTEM,
-    messages: [{ role: "user", content: renderSnapshot(snapshot) }],
+    user: renderSnapshot(snapshot),
+    maxTokens: 4000,
   });
-
-  if (response.stop_reason === "refusal") throw new SkillModelError("Model declined this repository");
-  if (response.stop_reason === "max_tokens") throw new SkillModelError("Brief was cut off");
-  if (!response.parsed_output) throw new SkillModelError("Model returned no valid brief");
 
   return {
     repo: snapshot.fullName,
     defaultBranch: snapshot.defaultBranch,
-    brief: response.parsed_output,
-    meta: {
-      model: response.model,
-      filesRead: snapshot.files.map((f) => f.path),
-      usage: { input: response.usage.input_tokens, output: response.usage.output_tokens },
-    },
+    brief: data,
+    meta: { model, filesRead: snapshot.files.map((f) => f.path), usage },
   };
 }

@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
-import { anthropic, SMALL_MODEL, SkillModelError } from "../claude.js";
+import { generateJson } from "../llm.js";
 import { fetchIssueSnapshot, type IssueRef, type IssueSnapshot } from "../github.js";
 
 export const IssueTriageSchema = z.object({
@@ -49,21 +48,15 @@ function render(s: IssueSnapshot): string {
 export async function runIssueTriage(ref: IssueRef) {
   const snapshot = await fetchIssueSnapshot(ref);
 
-  const response = await anthropic.messages.parse({
-    model: SMALL_MODEL,
-    max_tokens: 3000,
-    output_config: { effort: "low", format: zodOutputFormat(IssueTriageSchema) },
+  const { data: triage, model, usage } = await generateJson({
+    schema: IssueTriageSchema,
     system: SYSTEM,
-    messages: [{ role: "user", content: render(snapshot) }],
+    user: render(snapshot),
+    maxTokens: 3000,
   });
-
-  if (response.stop_reason === "refusal") throw new SkillModelError("Model declined this issue");
-  if (response.stop_reason === "max_tokens") throw new SkillModelError("Triage was cut off");
-  if (!response.parsed_output) throw new SkillModelError("Model returned no valid triage");
 
   // Drop any path the model made up.
   const known = new Set(snapshot.tree);
-  const triage = response.parsed_output;
   const likelyFiles = snapshot.treeTruncated
     ? triage.likelyFiles
     : triage.likelyFiles.filter((f) => known.has(f.path));
@@ -74,9 +67,9 @@ export async function runIssueTriage(ref: IssueRef) {
     state: snapshot.state,
     triage: { ...triage, likelyFiles: likelyFiles.slice(0, 8) },
     meta: {
-      model: response.model,
+      model,
       commentsRead: snapshot.comments.length,
-      usage: { input: response.usage.input_tokens, output: response.usage.output_tokens },
+      usage,
     },
   };
 }
