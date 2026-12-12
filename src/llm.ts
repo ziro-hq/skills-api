@@ -3,7 +3,7 @@ import "./config.js";
 
 // One small model call per skill, through any OpenAI-compatible chat API (OpenRouter by default).
 // Free models rarely support strict structured output, so we ask for a JSON object, give the
-// JSON Schema in the prompt, validate with Zod, and retry (up to 3 tries) with the errors if it doesn't fit.
+// fill-in template (built from the schema) in the prompt, validate with Zod, and retry (up to 3 tries) with the errors if it doesn't fit.
 
 const BASE_URL = (process.env.LLM_BASE_URL ?? "https://openrouter.ai/api/v1").replace(/\/$/, "");
 const API_KEY = process.env.OPENROUTER_API_KEY || process.env.LLM_API_KEY || "";
@@ -81,20 +81,51 @@ function extractJson(text: string): unknown {
   return JSON.parse(text.slice(start, end + 1));
 }
 
+type JsonSchema = {
+  type?: string | string[];
+  enum?: unknown[];
+  description?: string;
+  properties?: Record<string, JsonSchema>;
+  items?: JsonSchema;
+  anyOf?: JsonSchema[];
+};
+
+/** Turns a JSON Schema into a fill-in template; small models follow this far better than raw schema. */
+function template(s: JsonSchema): unknown {
+  if (s.anyOf) {
+    const nonNull = s.anyOf.filter((x) => x.type !== "null");
+    const inner = nonNull.length ? template(nonNull[0]) : null;
+    return typeof inner === "string" ? `${inner} (or null)` : inner;
+  }
+  if (s.enum) return s.enum.join(" | ");
+  const type = Array.isArray(s.type) ? s.type.find((t) => t !== "null") : s.type;
+  if (type === "object" && s.properties) {
+    return Object.fromEntries(Object.entries(s.properties).map(([k, v]) => [k, template(v)]));
+  }
+  if (type === "array") return s.items ? [template(s.items)] : [];
+  if (type === "boolean") return true;
+  if (type === "number" || type === "integer") return 0;
+  return s.description ? `<${s.description}>` : "<text>";
+}
+
+const looksLikeSchema = (v: unknown) =>
+  typeof v === "object" && v !== null && ("$schema" in v || ("properties" in v && "type" in v));
+
 export async function generateJson<T>(opts: {
   schema: z.ZodType<T>;
   system: string;
   user: string;
   maxTokens: number;
 }): Promise<{ data: T; model: string; usage: { input: number; output: number } }> {
-  const jsonSchema = JSON.stringify(z.toJSONSchema(opts.schema));
-  const messages: ChatMessage[] = [
+  const shape = JSON.stringify(template(z.toJSONSchema(opts.schema) as JsonSchema), null, 2);
+  const base: ChatMessage[] = [
     {
       role: "system",
-      content: `${opts.system}\n\nReply with one JSON object only, no prose and no code fence. It must match this JSON Schema exactly (every required field, use [] or null when unknown):\n${jsonSchema}`,
+      content: `${opts.system}\n\nReply with one JSON object only: no prose, no code fence. Fill in this template with your answer, keeping every key. Where a value lists options like "a | b", pick exactly one. Arrays may hold any number of items, including none. Replace each <...> with real content.\n${shape}`,
     },
     { role: "user", content: opts.user },
   ];
+  let messages = base;
   const usage = { input: 0, output: 0 };
 
   const MAX_ATTEMPTS = 3;
@@ -106,7 +137,9 @@ export async function generateJson<T>(opts: {
     const content = choice?.message?.content ?? "";
     let problem: string;
     try {
-      const parsed = opts.schema.safeParse(extractJson(content));
+      const json = extractJson(content);
+      if (looksLikeSchema(json)) throw new Error("You returned the template or schema itself. Return your actual answer with real values.");
+      const parsed = opts.schema.safeParse(json);
       if (parsed.success) return { data: parsed.data, model: res.model, usage };
       problem = z.prettifyError(parsed.error);
     } catch (e) {
@@ -115,14 +148,16 @@ export async function generateJson<T>(opts: {
     console.warn(
       `llm: invalid reply (attempt ${attempt + 1}, ${res.model}, finish=${choice?.finish_reason}, ${content.length} chars): ${problem.slice(0, 600)}`,
     );
+    if (process.env.LLM_DEBUG) console.warn(`llm: raw reply:\n${content.slice(0, 3000)}`);
     if (choice?.finish_reason === "length") throw new SkillModelError("Model output was cut off");
-    if (attempt === 0 && content.trim()) {
-      // Show the model its own mistake once; after that, retry fresh (maybe on another fallback model).
-      messages.push(
-        { role: "assistant", content: content.slice(0, 8000) },
-        { role: "user", content: `That reply was not valid against the schema:\n${problem}\nReply again with the corrected JSON object only.` },
-      );
-    }
+    // Show the model its latest mistake; an empty reply just gets a fresh try.
+    messages = content.trim()
+      ? [
+          ...base,
+          { role: "assistant", content: content.slice(0, 8000) },
+          { role: "user", content: `That reply was not valid:\n${problem.slice(0, 1500)}\nReply again with the corrected JSON object only.` },
+        ]
+      : base;
   }
   throw new SkillModelError("Model returned no valid JSON");
 }
