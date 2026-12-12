@@ -9,6 +9,7 @@ import { SkillModelError } from "./claude.js";
 import { runRepoBrief } from "./skills/repoBrief.js";
 import { runIssueTriage } from "./skills/issueTriage.js";
 import { parseSkillScanInput, runSkillScan, SkillFetchError } from "./skills/skillScan.js";
+import { callLogEnabled, logPaidCall } from "./callLog.js";
 
 interface PaidSkill<I> {
   slug: string;
@@ -63,7 +64,7 @@ for (const skill of skills) {
     }
     res.locals.input = input;
     next();
-  });
+  }, logPaidCall(skill.slug, skill.price));
 }
 
 const facilitator = new HTTPFacilitatorClient({ url: config.facilitatorUrl });
@@ -121,4 +122,5 @@ for (const skill of skills) {
 
 app.listen(config.port, () => {
   console.log(`skills-api listening on http://localhost:${config.port}`);
+  console.log(`facilitator ${config.facilitatorUrl}; call log ${callLogEnabled ? "on" : "off (no SUPABASE_URL)"}`);
 });
