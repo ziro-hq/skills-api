@@ -122,5 +122,5 @@ for (const skill of skills) {
 
 app.listen(config.port, () => {
   console.log(`skills-api listening on http://localhost:${config.port}`);
-  console.log(`facilitator ${config.facilitatorUrl}; call log ${callLogEnabled ? "on" : "off (no SUPABASE_URL)"}`);
+  console.log(`facilitator ${config.facilitatorUrl}; call log ${callLogEnabled ? "on" : "off (no DATABASE_URL)"}`);
 });
