@@ -1,0 +1,69 @@
+// COPY of ziro-hq/registry-api prisma/schema.prisma. registry-api owns migrations:
+// change the schema there, then copy it here. Used only for `prisma generate`.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum SkillStatus {
+  pending
+  verified
+  flagged
+
+  @@map("skill_status")
+}
+
+model Creator {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name           String
+  githubHandle   String?  @unique @map("github_handle")
+  stellarAddress String   @map("stellar_address")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  skills         Skill[]
+
+  @@map("creators")
+}
+
+model Skill {
+  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug        String      @unique
+  name        String
+  description String
+  creatorId   String      @map("creator_id") @db.Uuid
+  creator     Creator     @relation(fields: [creatorId], references: [id], onDelete: Restrict)
+  skillMdUrl  String      @map("skill_md_url")
+  endpointUrl String      @map("endpoint_url")
+  httpMethod  String      @default("POST") @map("http_method")
+  priceUsdc   Decimal     @map("price_usdc") @db.Decimal(12, 7)
+  network     String      @default("stellar:testnet")
+  status      SkillStatus @default(pending)
+  scanResult  Json?       @map("scan_result")
+  verifiedAt  DateTime?   @map("verified_at") @db.Timestamptz
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  calls       Call[]
+
+  @@index([creatorId])
+  @@map("skills")
+}
+
+model Call {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  skillId      String   @map("skill_id") @db.Uuid
+  skill        Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  payerAddress String?  @map("payer_address")
+  amountUsdc   Decimal  @map("amount_usdc") @db.Decimal(12, 7)
+  /// null when the call failed and the payment was not settled
+  txHash       String?  @unique @map("tx_hash")
+  statusCode   Int      @map("status_code")
+  latencyMs    Int      @map("latency_ms")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([skillId, createdAt(sort: Desc)])
+  @@map("calls")
+}
