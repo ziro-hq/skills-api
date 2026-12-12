@@ -87,7 +87,10 @@ app.use(
 
 // Any 4xx/5xx from a paid handler cancels settlement: the buyer is not charged.
 function sendError(res: Response, err: unknown) {
-  if (err instanceof GitHubError) {
+  if (err instanceof GitHubError && err.status === 429) {
+    console.error("GitHub rate limit reached; set GITHUB_TOKEN");
+    res.status(503).json({ error: "GitHub rate limit reached, try again later" });
+  } else if (err instanceof GitHubError) {
     const status = err.status === 404 ? 404 : 502;
     res.status(status).json({ error: status === 404 ? "Not found on GitHub, or not public" : "GitHub request failed" });
   } else if (err instanceof NotAnIssueError) {

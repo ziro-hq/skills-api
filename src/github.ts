@@ -39,7 +39,10 @@ async function gh<T>(path: string, accept = "application/vnd.github+json"): Prom
   };
   if (process.env.GITHUB_TOKEN) headers.authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   const res = await fetch(`${API}${path}`, { headers, signal: AbortSignal.timeout(15_000) });
-  if (!res.ok) throw new GitHubError(`GitHub ${res.status} for ${path}`, res.status);
+  if (!res.ok) {
+    const limited = (res.status === 403 || res.status === 429) && res.headers.get("x-ratelimit-remaining") === "0";
+    throw new GitHubError(`GitHub ${res.status} for ${path}`, limited ? 429 : res.status);
+  }
   return (accept.endsWith("raw") ? await res.text() : await res.json()) as T;
 }
 

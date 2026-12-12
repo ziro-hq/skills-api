@@ -20,7 +20,7 @@ cp .env.example .env   # fill PAY_TO, BUYER_SECRET_KEY, GITHUB_TOKEN, OPENROUTER
 npm run dev            # http://localhost:4021
 ```
 
-The model call goes through [OpenRouter](https://openrouter.ai), or any OpenAI-compatible API set with `LLM_BASE_URL` and `LLM_API_KEY`. `LLM_MODEL` takes a comma-separated list: the first model is the primary and the rest are fallbacks. The default uses free models: Gemma 4 31B, then Nemotron 3.5 Super, then `openrouter/free`. Each reply is checked against the skill's schema, and if it doesn't match, the model gets one retry.
+The model call goes through [OpenRouter](https://openrouter.ai), or any OpenAI-compatible API set with `LLM_BASE_URL` and `LLM_API_KEY`. `LLM_MODEL` takes a comma-separated list: the first model is the primary and the rest are fallbacks. The default uses free models: Gemma 4 31B, then Nemotron 3.5 Super, then `openrouter/free`. Each reply is checked against the skill's schema, and if it doesn't match, the model gets up to two retries.
 
 ## Try it
 

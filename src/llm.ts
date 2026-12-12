@@ -3,7 +3,7 @@ import "./config.js";
 
 // One small model call per skill, through any OpenAI-compatible chat API (OpenRouter by default).
 // Free models rarely support strict structured output, so we ask for a JSON object, give the
-// JSON Schema in the prompt, validate with Zod, and retry once with the errors if it doesn't fit.
+// JSON Schema in the prompt, validate with Zod, and retry (up to 3 tries) with the errors if it doesn't fit.
 
 const BASE_URL = (process.env.LLM_BASE_URL ?? "https://openrouter.ai/api/v1").replace(/\/$/, "");
 const API_KEY = process.env.OPENROUTER_API_KEY || process.env.LLM_API_KEY || "";
@@ -15,6 +15,7 @@ export const MODELS = (
   .map((m) => m.trim())
   .filter(Boolean);
 const IS_OPENROUTER = BASE_URL.includes("openrouter.ai");
+const REASONING_HEADROOM = Number(process.env.LLM_TOKEN_HEADROOM ?? 4);
 
 /** The model produced nothing usable (cut off, refused, invalid JSON twice): 502. */
 export class SkillModelError extends Error {}
@@ -44,10 +45,12 @@ async function chat(messages: ChatMessage[], maxTokens: number): Promise<ChatRes
   const body: Record<string, unknown> = {
     model: MODELS[0],
     messages,
-    max_tokens: maxTokens,
+    // Reasoning models count their thinking against max_tokens, so leave headroom and ask for little of it.
+    max_tokens: maxTokens * REASONING_HEADROOM,
     temperature: 0.2,
     response_format: { type: "json_object" },
   };
+  if (IS_OPENROUTER) body.reasoning = { effort: "low", exclude: true };
   if (IS_OPENROUTER && MODELS.length > 1) body.models = MODELS;
 
   const res = await fetch(`${BASE_URL}/chat/completions`, {
@@ -94,14 +97,13 @@ export async function generateJson<T>(opts: {
   ];
   const usage = { input: 0, output: 0 };
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const MAX_ATTEMPTS = 3;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const res = await chat(messages, opts.maxTokens);
     usage.input += res.usage?.prompt_tokens ?? 0;
     usage.output += res.usage?.completion_tokens ?? 0;
     const choice = res.choices?.[0];
     const content = choice?.message?.content ?? "";
-    if (choice?.finish_reason === "length") throw new SkillModelError("Model output was cut off");
-
     let problem: string;
     try {
       const parsed = opts.schema.safeParse(extractJson(content));
@@ -110,7 +112,12 @@ export async function generateJson<T>(opts: {
     } catch (e) {
       problem = (e as Error).message;
     }
-    if (attempt === 0) {
+    console.warn(
+      `llm: invalid reply (attempt ${attempt + 1}, ${res.model}, finish=${choice?.finish_reason}, ${content.length} chars): ${problem.slice(0, 600)}`,
+    );
+    if (choice?.finish_reason === "length") throw new SkillModelError("Model output was cut off");
+    if (attempt === 0 && content.trim()) {
+      // Show the model its own mistake once; after that, retry fresh (maybe on another fallback model).
       messages.push(
         { role: "assistant", content: content.slice(0, 8000) },
         { role: "user", content: `That reply was not valid against the schema:\n${problem}\nReply again with the corrected JSON object only.` },
