@@ -8,7 +8,15 @@ import "./config.js"; // loads .env before the client is created
 // Disabled (no-op) when DATABASE_URL (Neon Postgres) is not set.
 
 const db = process.env.DATABASE_URL
-  ? new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) })
+  ? new PrismaClient({
+      // Neon suspends idle computes and drops their connections: don't keep idle sockets around for long.
+      adapter: new PrismaPg({
+        connectionString: process.env.DATABASE_URL,
+        idleTimeoutMillis: 30_000,
+        connectionTimeoutMillis: 15_000,
+        keepAlive: true,
+      }),
+    })
   : null;
 
 const skillIds = new Map<string, string>();

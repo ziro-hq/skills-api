@@ -31,22 +31,24 @@ model Creator {
 }
 
 model Skill {
-  id          String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  slug        String      @unique
-  name        String
-  description String
-  creatorId   String      @map("creator_id") @db.Uuid
-  creator     Creator     @relation(fields: [creatorId], references: [id], onDelete: Restrict)
-  skillMdUrl  String      @map("skill_md_url")
-  endpointUrl String      @map("endpoint_url")
-  httpMethod  String      @default("POST") @map("http_method")
-  priceUsdc   Decimal     @map("price_usdc") @db.Decimal(12, 7)
-  network     String      @default("stellar:testnet")
-  status      SkillStatus @default(pending)
-  scanResult  Json?       @map("scan_result")
-  verifiedAt  DateTime?   @map("verified_at") @db.Timestamptz
-  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz
-  calls       Call[]
+  id           String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug         String      @unique
+  name         String
+  description  String
+  creatorId    String      @map("creator_id") @db.Uuid
+  creator      Creator     @relation(fields: [creatorId], references: [id], onDelete: Restrict)
+  skillMdUrl   String      @map("skill_md_url")
+  endpointUrl  String      @map("endpoint_url")
+  httpMethod   String      @default("POST") @map("http_method")
+  /// Sample request body; verify sends it unpaid to get the endpoint's 402 (bad input gets a 400 first)
+  exampleInput Json?       @map("example_input")
+  priceUsdc    Decimal     @map("price_usdc") @db.Decimal(12, 7)
+  network      String      @default("stellar:testnet")
+  status       SkillStatus @default(pending)
+  scanResult   Json?       @map("scan_result")
+  verifiedAt   DateTime?   @map("verified_at") @db.Timestamptz
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz
+  calls        Call[]
 
   @@index([creatorId])
   @@map("skills")
