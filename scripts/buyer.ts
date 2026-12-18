@@ -1,8 +1,8 @@
 // Pays for one skill call with x402 on Stellar testnet and prints the settlement.
 // Usage:
-//   npm run buyer -- [repo-brief] [repoUrl]
-//   npm run buyer -- issue-triage <issueUrl>
-//   npm run buyer -- skill-scan <skillMdUrl | path/to/SKILL.md>
+//   pnpm buyer [repo-brief] [repoUrl]
+//   pnpm buyer issue-triage <issueUrl>
+//   pnpm buyer skill-scan <skillMdUrl | path/to/SKILL.md>
 import "dotenv/config";
 import { existsSync, readFileSync } from "node:fs";
 import { x402Client, wrapFetchWithPayment, decodePaymentResponseHeader } from "@x402/fetch";

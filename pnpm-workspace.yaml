@@ -1,0 +1,7 @@
+overrides:
+  effect: ^3.22.1
+
+allowBuilds:
+  "@prisma/engines": true
+  esbuild: true
+  prisma: true

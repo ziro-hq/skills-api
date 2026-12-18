@@ -31,9 +31,9 @@ Deployed on Render from `main` (Node 24).
 Requires Node.js `>=24`.
 
 ```bash
-npm install
+pnpm install
 cp .env.example .env   # set PAY_TO and an LLM API key
-npm run dev            # http://localhost:4021
+pnpm dev               # http://localhost:4021
 ```
 
 ### Environment variables
@@ -53,8 +53,8 @@ npm run dev            # http://localhost:4021
 | `NETWORK` | No | CAIP-2 network ID (default: `stellar:testnet`) |
 | `FACILITATOR_URL` | No | x402 facilitator URL (default: `https://www.x402.org/facilitator`) |
 | `PORT` | No | Server port (default: `4021`) |
-| `BUYER_SECRET_KEY` | Script only | Stellar secret key (`S...`) used by `npm run buyer` |
-| `SKILLS_API_URL` | Script only | Target API base URL for `npm run buyer` (default: `http://localhost:4021`) |
+| `BUYER_SECRET_KEY` | Script only | Stellar secret key (`S...`) used by `pnpm buyer` |
+| `SKILLS_API_URL` | Script only | Target API base URL for `pnpm buyer` (default: `http://localhost:4021`) |
 
 \*Provide `OPENROUTER_API_KEY` for OpenRouter, or `LLM_BASE_URL` + `LLM_API_KEY` for another provider.
 
@@ -81,12 +81,12 @@ curl -i -X POST https://api.ziro.surf/v1/repo-brief \
   -d '{"repoUrl":"https://github.com/stellar/js-stellar-sdk"}'
 
 # Paid call against local server (set BUYER_SECRET_KEY in .env)
-npm run buyer -- repo-brief https://github.com/stellar/js-stellar-sdk
-npm run buyer -- issue-triage https://github.com/stellar/js-stellar-sdk/issues/1000
-npm run buyer -- skill-scan ../skills/repo-brief/SKILL.md     # or a URL
+pnpm buyer repo-brief https://github.com/stellar/js-stellar-sdk
+pnpm buyer issue-triage https://github.com/stellar/js-stellar-sdk/issues/1000
+pnpm buyer skill-scan ../skills/repo-brief/SKILL.md     # or a URL
 
 # Paid call against production
-SKILLS_API_URL=https://api.ziro.surf npm run buyer -- skill-scan ../skills/repo-brief/SKILL.md
+SKILLS_API_URL=https://api.ziro.surf pnpm buyer skill-scan ../skills/repo-brief/SKILL.md
 ```
 
 The buyer account needs a testnet USDC trustline and balance (issuer `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`). The facilitator sponsors Stellar transaction fees.
