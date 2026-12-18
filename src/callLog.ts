@@ -4,7 +4,7 @@ import { PrismaClient } from "./generated/prisma/client.js";
 import { decodePaymentResponseHeader } from "@x402/core/http";
 import "./config.js"; // loads .env before the client is created
 
-// Writes one row to `calls` for every request that carried a payment, settled or not.
+// Writes one row to `calls` for every request with a settled payment.
 // Disabled (no-op) when DATABASE_URL (Neon Postgres) is not set.
 
 const db = process.env.DATABASE_URL
@@ -44,14 +44,14 @@ export function logPaidCall(slug: string, priceUsd: string) {
     res.on("finish", () => {
       // The paywall sets PAYMENT-RESPONSE only after a successful settlement.
       const header = res.getHeader("PAYMENT-RESPONSE") ?? res.getHeader("X-PAYMENT-RESPONSE");
+      if (typeof header !== "string") return;
       let settlement: { transaction?: string; payer?: string } = {};
-      if (typeof header === "string") {
-        try {
-          settlement = decodePaymentResponseHeader(header);
-        } catch {
-          /* leave empty */
-        }
+      try {
+        settlement = decodePaymentResponseHeader(header);
+      } catch {
+        return;
       }
+      if (!settlement.transaction) return;
       const row = {
         payerAddress: settlement.payer ?? null,
         amountUsdc: amount,

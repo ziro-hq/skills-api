@@ -108,6 +108,7 @@ async function fetchTree(base: string, branch: string) {
 export async function fetchRepoSnapshot({ owner, repo }: RepoRef): Promise<RepoSnapshot> {
   const base = `/repos/${owner}/${repo}`;
   const meta = await gh<RepoResponse>(base);
+  if (meta.private) throw new GitHubError("Not found", 404);
   const [languages, treeRes] = await Promise.all([
     gh<Record<string, number>>(`${base}/languages`),
     fetchTree(base, meta.default_branch),
@@ -208,6 +209,7 @@ export async function fetchIssueSnapshot({ owner, repo, number }: IssueRef): Pro
     gh<RepoResponse>(base),
     gh<IssueResponse>(`${base}/issues/${number}`),
   ]);
+  if (meta.private) throw new GitHubError("Not found", 404);
   if (issue.pull_request) throw new NotAnIssueError("That number is a pull request, not an issue");
 
   // Most recent comments carry the most up-to-date diagnosis.
