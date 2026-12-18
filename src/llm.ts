@@ -5,17 +5,26 @@ import "./config.js";
 // Free models rarely support strict structured output, so we ask for a JSON object, give the
 // fill-in template (built from the schema) in the prompt, validate with Zod, and retry (up to 3 tries) with the errors if it doesn't fit.
 
-const BASE_URL = (process.env.LLM_BASE_URL ?? "https://openrouter.ai/api/v1").replace(/\/$/, "");
-const API_KEY = process.env.OPENROUTER_API_KEY || process.env.LLM_API_KEY || "";
-/** First is the primary; the rest are OpenRouter fallbacks if it is down or rate-limited. */
+const BASE_URL = (process.env.LLM_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "");
+const IS_OPENROUTER = (() => {
+  try {
+    const host = new URL(BASE_URL).hostname;
+    return host === "openrouter.ai" || host.endsWith(".openrouter.ai");
+  } catch {
+    return false;
+  }
+})();
+const API_KEY = IS_OPENROUTER
+  ? process.env.OPENROUTER_API_KEY || process.env.LLM_API_KEY || ""
+  : process.env.LLM_API_KEY || "";
+/** First is the primary; the rest are fallbacks if it is down or rate-limited. */
 export const MODELS = (
-  process.env.LLM_MODEL ?? "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,openrouter/free"
+  process.env.LLM_MODEL || "google/gemma-4-31b-it:free,nvidia/nemotron-3.5-super-vl:free,openrouter/free"
 )
   .split(",")
   .map((m) => m.trim())
   .filter(Boolean);
-const IS_OPENROUTER = BASE_URL.includes("openrouter.ai");
-const REASONING_HEADROOM = Number(process.env.LLM_TOKEN_HEADROOM ?? 4);
+const REASONING_HEADROOM = Number(process.env.LLM_TOKEN_HEADROOM || 4);
 
 /** The model produced nothing usable (cut off, refused, invalid JSON twice): 502. */
 export class SkillModelError extends Error {}
@@ -34,32 +43,47 @@ interface ChatMessage {
 }
 
 interface ChatResponse {
-  model: string;
-  choices: { message: { content: string | null }; finish_reason: string | null }[];
+  model?: string;
+  choices?: { message: { content: string | null }; finish_reason: string | null }[];
   usage?: { prompt_tokens: number; completion_tokens: number };
-  error?: { message: string; code?: number };
+  error?: { message?: string; code?: number | string } | string;
+  detail?: string;
+  msg?: string;
+  message?: string;
 }
 
-async function chat(messages: ChatMessage[], maxTokens: number): Promise<ChatResponse> {
-  if (!API_KEY) throw new ModelUnavailableError("No OPENROUTER_API_KEY configured");
+function extractErrorMessage(json: ChatResponse, status: number): string {
+  if (typeof json.error === "string" && json.error) return json.error;
+  if (typeof json.error === "object" && json.error?.message) return json.error.message;
+  return json.detail ?? json.msg ?? json.message ?? `Model HTTP ${status}`;
+}
+
+async function requestChat(
+  model: string,
+  messages: ChatMessage[],
+  maxTokens: number,
+  useJsonMode: boolean,
+): Promise<ChatResponse> {
   const body: Record<string, unknown> = {
-    model: MODELS[0],
+    model,
     messages,
     // Reasoning models count their thinking against max_tokens, so leave headroom and ask for little of it.
     max_tokens: maxTokens * REASONING_HEADROOM,
     temperature: 0.2,
-    response_format: { type: "json_object" },
   };
+  if (useJsonMode) body.response_format = { type: "json_object" };
   if (IS_OPENROUTER) body.reasoning = { effort: "low", exclude: true };
   if (IS_OPENROUTER && MODELS.length > 1) body.models = MODELS;
 
+  const headers: Record<string, string> = {
+    authorization: `Bearer ${API_KEY}`,
+    "content-type": "application/json",
+  };
+  if (IS_OPENROUTER) headers["x-title"] = "Ziro skills-api";
+
   const res = await fetch(`${BASE_URL}/chat/completions`, {
     method: "POST",
-    headers: {
-      authorization: `Bearer ${API_KEY}`,
-      "content-type": "application/json",
-      "x-title": "Ziro skills-api",
-    },
+    headers,
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(90_000),
   }).catch((e: Error) => {
@@ -68,17 +92,51 @@ async function chat(messages: ChatMessage[], maxTokens: number): Promise<ChatRes
 
   const json = (await res.json().catch(() => ({}))) as ChatResponse;
   if (!res.ok || json.error) {
-    throw new ModelRequestError(json.error?.message ?? `Model HTTP ${res.status}`, json.error?.code ?? res.status);
+    const rawCode = typeof json.error === "object" ? Number(json.error?.code) : NaN;
+    throw new ModelRequestError(extractErrorMessage(json, res.status), Number.isFinite(rawCode) ? rawCode : res.status);
   }
-  return json;
+  return { ...json, model: json.model || model };
 }
 
-/** Pulls the JSON object out of a reply that may be wrapped in a code fence or prose. */
+async function chat(messages: ChatMessage[], maxTokens: number): Promise<ChatResponse> {
+  if (!API_KEY) {
+    throw new ModelUnavailableError(
+      IS_OPENROUTER ? "No OPENROUTER_API_KEY configured" : `No LLM_API_KEY configured for ${BASE_URL}`,
+    );
+  }
+  if (IS_OPENROUTER) return requestChat(MODELS[0], messages, maxTokens, true);
+
+  let lastErr: ModelRequestError | null = null;
+  for (let i = 0; i < MODELS.length; i++) {
+    const model = MODELS[i];
+    try {
+      return await requestChat(model, messages, maxTokens, true);
+    } catch (e) {
+      if (!(e instanceof ModelRequestError)) throw e;
+      if (e.status === 400 && /response_format|json_object/i.test(e.message)) {
+        try {
+          return await requestChat(model, messages, maxTokens, false);
+        } catch (retryErr) {
+          if (!(retryErr instanceof ModelRequestError)) throw retryErr;
+          lastErr = retryErr;
+        }
+      } else {
+        lastErr = e;
+      }
+      if (lastErr.status === 401 || lastErr.status === 403 || i === MODELS.length - 1) throw lastErr;
+      console.warn(`llm: ${model} failed (${lastErr.status}: ${lastErr.message}); trying ${MODELS[i + 1]}`);
+    }
+  }
+  throw lastErr ?? new ModelUnavailableError("No LLM_MODEL configured");
+}
+
+/** Pulls the JSON object out of a reply that may be wrapped in a think block, code fence or prose. */
 function extractJson(text: string): unknown {
-  const start = text.indexOf("{");
-  const end = text.lastIndexOf("}");
+  const cleaned = text.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
   if (start === -1 || end <= start) throw new Error("no JSON object in reply");
-  return JSON.parse(text.slice(start, end + 1));
+  return JSON.parse(cleaned.slice(start, end + 1));
 }
 
 type JsonSchema = {
@@ -140,7 +198,7 @@ export async function generateJson<T>(opts: {
       const json = extractJson(content);
       if (looksLikeSchema(json)) throw new Error("You returned the template or schema itself. Return your actual answer with real values.");
       const parsed = opts.schema.safeParse(json);
-      if (parsed.success) return { data: parsed.data, model: res.model, usage };
+      if (parsed.success) return { data: parsed.data, model: res.model ?? MODELS[0], usage };
       problem = z.prettifyError(parsed.error);
     } catch (e) {
       problem = (e as Error).message;
